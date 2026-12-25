@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+.DS_Store
+# the dataset is downloaded separately (see data/README.md)
+data/*.csv
+data/*.arff
