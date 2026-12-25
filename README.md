@@ -14,63 +14,79 @@ Which website features best separate phishing sites from legitimate ones, and ho
 
 ## What the pipeline does
 
-1. Loads the dataset and checks for missing values and duplicates.
-2. Splits it 80/20 with a stratified split (`random_state=42`).
-3. Chooses the best of Logistic Regression, Random Forest and XGBoost with **5-fold cross-validation on the training set only**.
-4. Evaluates all models once on the held-out test set: accuracy, precision, recall, F1 and ROC-AUC.
-5. Explains the best tree-based model with SHAP (global ranking and direction of each feature).
-6. Compares false positives and false negatives.
-7. Writes everything to [REPORT.md](REPORT.md) and the [results/](results) folder.
+1. Loads `data/phishing.csv` and audits missing values, **5,206 exact duplicate rows (47.1%)**, and **64 conflicting feature vectors**.
+2. Splits the deduplicated dataset (`5,849` unique records) 80/20 with **`StratifiedGroupKFold`** grouped by the 30-feature signature hash (`random_state=42`) so identical feature vectors never cross between train, CV folds, and test.
+3. Benchmarks a naive majority baseline (`DummyClassifier`), standardized `LogisticRegression`, `RandomForest`, and `XGBoost` with **5-fold `StratifiedGroupKFold` cross-validation and `GridSearchCV` tuning on the training set only**.
+4. Evaluates all models once on the held-out test set (`1,169` unique records) with **1,000-sample bootstrap 95% confidence intervals**: Accuracy, Precision, Recall, F1, ROC-AUC, PR-AUC, and Brier score.
+5. Quantifies duplicate leakage against a raw-row UCI split and evaluates decision thresholds from `0.2` to `0.8`.
+6. Explains the best tree-based model (**XGBoost**) with SHAP `TreeExplainer`, 10-repeat permutation importance, and local SHAP plots of the worst false negative and false positive.
+7. Writes everything to [REPORT.md](REPORT.md) and [results/](results).
 
-## Results
+## Headline Results
 
-All numbers, plots and the error analysis are in **[REPORT.md](REPORT.md)**. Machine-readable results:
+Full tables, plots, duplicate-leakage audit, threshold analysis, and error case studies are in **[REPORT.md](REPORT.md)**.
 
-- `results/metrics.csv`: cross-validation and test metrics for every model
-- `results/top_features.csv`: all features ranked by mean |SHAP|
-- `results/*.png`: model comparison, confusion matrix and SHAP plots
+| Model | CV F1 (5-fold) | Accuracy | Precision | Recall | F1 [95% CI] | ROC-AUC | PR-AUC | Brier |
+|---|---|---|---|---|---|---|---|---|
+| Dummy (majority) | 0.681 ± 0.000 | 0.516 | 0.516 | 1.000 | 0.681 [0.656, 0.705] | 0.500 | 0.516 | 0.484 |
+| Logistic Regression | 0.922 ± 0.006 | 0.921 | 0.935 | 0.910 | 0.923 [0.907, 0.938] | 0.979 | 0.981 | 0.057 |
+| Random Forest | 0.955 ± 0.008 | 0.960 | 0.970 | 0.952 | 0.961 [0.948, 0.971] | 0.994 | 0.995 | 0.033 |
+| **XGBoost** | **0.955 ± 0.008** | **0.962** | **0.973** | **0.954** | **0.963 [0.952, 0.973]** | **0.995** | **0.995** | **0.029** |
+
+Machine-readable outputs in `results/`:
+
+- `results/metrics.csv`: CV, test metrics, and bootstrap 95% CIs for every model
+- `results/leakage_audit.csv`: leak-free group split vs. raw duplicated UCI split
+- `results/threshold_analysis.csv`: precision/recall/F1 and FN/FP counts across thresholds `0.2`–`0.8`
+- `results/top_features.csv`: all 30 features ranked by mean abs(SHAP) and permutation importance
+- `results/*.png`: `model_comparison.png`, `roc_pr_calibration.png`, `confusion_matrix.png`, `shap_summary.png`, `shap_bar.png`, `shap_error_cases.png`
 
 ## How to run
 
 ```bash
-git clone <this-repo-url>
+git clone https://github.com/shayadfakir/phishing-detection-shap.git
 cd phishing-detection-shap
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
 python download_data.py     # creates data/phishing.csv  (manual option: see data/README.md)
-python phishing.py          # trains, evaluates, explains, writes REPORT.md and results/
+python phishing.py          # trains, tunes, evaluates, explains, writes REPORT.md and results/
+pytest -v                   # runs unit and end-to-end smoke tests
 ```
 
-Useful options: `python phishing.py --seed 7 --test-size 0.25 --target Result --phishing-value -1`
+Useful options: `python phishing.py --seed 7 --test-size 0.25 --target Result --phishing-value -1 --no-dedup --no-tune`
 
 ## Project structure
 
 ```
 phishing-detection-shap/
-├── download_data.py   # downloads the UCI dataset (or converts a manual ARFF download)
-├── phishing.py        # CV model selection, evaluation, SHAP, error analysis, report
-├── REPORT.md          # generated report
-├── results/           # generated metrics, feature ranking and plots
-├── data/              # dataset goes here (not committed)
+├── download_data.py       # downloads the UCI dataset (or converts a manual ARFF download)
+├── phishing.py            # dedup, group CV tuning, evaluation, SHAP, error analysis, report
+├── tests/
+│   └── test_phishing.py   # unit and end-to-end smoke tests
+├── REPORT.md              # generated report with full tables and plots
+├── results/               # generated CSV tables and PNG diagnostic plots
+├── data/                  # dataset goes here (not committed)
 │   └── README.md
 ├── docs/
-│   └── references.md  # papers, dataset and tool references
-├── requirements.txt
+│   └── references.md      # papers, dataset and tool references
+├── requirements.txt       # pinned compatible runtime dependencies
+├── requirements-dev.txt   # runtime + pytest
 └── LICENSE
 ```
 
 ## Design choices
 
-- **No test-set leakage.** Model selection uses cross-validation on the training set. The test set is used only for the final evaluation.
-- **Recall and F1 are reported with accuracy.** Missing a phishing site (false negative) is the costly error, so accuracy alone is not enough.
-- **Explainability by default.** SHAP is run on the selected tree model, and the error analysis compares the top features for correct and wrong predictions.
-- **Reproducible.** Fixed seed, pinned split, and the library versions are written into the report.
+- **No duplicate or test-set leakage.** Exact duplicates are removed, splits respect 30-feature groups (`StratifiedGroupKFold`), and tuning/selection happen strictly on the training set.
+- **Recall, calibration, and threshold trade-offs.** Missing a phishing site (false negative) is costlier than a false alarm, so F1, recall, PR-AUC, Brier score, and threshold sensitivity are reported alongside accuracy.
+- **Explainability cross-checked.** Global SHAP `TreeExplainer` rankings are cross-checked with test-set permutation importance, plus local SHAP attributions on the worst false negative and false positive.
+- **Reproducible.** Fixed seed, pinned compatible dependency versions, automated `pytest` checks, and exact runtime library versions recorded in [REPORT.md](REPORT.md).
 
 ## Limitations
 
-- One dataset, a snapshot from 2015, with pre-extracted features. Phishing techniques change, so real-world performance is likely lower.
-- Default model settings, no hyperparameter tuning, and a random (not time-based) split.
-- SHAP shows what the model uses, not what causes phishing.
+- One benchmark dataset (donated to UCI in 2015) with 30 pre-extracted heuristic features. Real-world phishing evolves rapidly, so live traffic performance may differ.
+- Stratified by feature-vector group rather than chronological timestamp, so temporal drift is not measured.
+- 64 feature vectors appear with conflicting labels in the raw UCI file, representing irreducible Bayes error for these 30 discrete features.
+- SHAP measures what the model relies on, not causal mechanisms of phishing.
 
 The full list, including checks that depend on your run, is in [REPORT.md](REPORT.md).
 

@@ -928,7 +928,7 @@ In phishing detection, a false negative (sending a user to a malicious site) is 
 
 Top 10 features for {best_tree_name} ranked by mean absolute SHAP value (all {len(bundle.feature_names)} features are in `results/top_features.csv`):
 
-{md_table(["Rank", "Feature", "Mean |SHAP|", "Perm. Importance (F1)", "Direction"], top10_rows)}
+{md_table(["Rank", "Feature", "Mean abs(SHAP)", "Perm. Importance (F1)", "Direction"], top10_rows)}
 
 ![SHAP summary plot](results/shap_summary.png)
 
